@@ -11,17 +11,17 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
       with:        
         fetch-depth: 0
 
     - name: Setup .NET
-      uses: actions/setup-dotnet@v4
+      uses: actions/setup-dotnet@v5
       with:
         dotnet-version: 11.0.x
 
     - name: Install GitVersion
-      run: dotnet tool install GitVersion.Tool --global --version 5.*
+      run: dotnet tool install GitVersion.Tool --global --version 6.*
 
     - name: GitVersion
       id: gitversion
@@ -42,7 +42,7 @@ jobs:
       run: dotnet pack SkyEditor.CtrToolkit/SkyEditor.CtrToolkit.csproj --no-restore -c Release -o nuget -p:Version=$semver
 
     - name: Upload nuget packages as artifacts
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: nuget
         path: nuget
@@ -51,7 +51,7 @@ jobs:
       run: dotnet publish CtrToolkitConsole/CtrToolkitConsole.csproj --no-restore -c Release -r win-x64 -o publish/win-x64 -p:Version=$semver
 
     - name: Upload CtrToolkitConsole (win-x64) artifact
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: CtrToolkitConsole-win-x64
         path: publish/win-x64
@@ -60,7 +60,7 @@ jobs:
       run: dotnet publish CtrToolkitConsole/CtrToolkitConsole.csproj --no-restore -c Release -r linux-x64 -o publish/linux-x64 -p:Version=$semver
 
     - name: Upload CtrToolkitConsole (linux-x64) artifact
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: CtrToolkitConsole-linux-x64
         path: publish/linux-x64
@@ -69,7 +69,7 @@ jobs:
       run: dotnet publish CtrToolkitConsole/CtrToolkitConsole.csproj --no-restore -c Release -r osx-x64 -o publish/osx-x64 -p:Version=$semver
 
     - name: Upload CtrToolkitConsole (osx-x64) artifact
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: CtrToolkitConsole-osx-x64
         path: publish/osx-x64
@@ -89,7 +89,7 @@ jobs:
     steps:
 
     - name: Download artifacts
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v7
       with:
         name: nuget
         path: nuget
