@@ -1,6 +1,8 @@
 using SkyEditor.IO.Binary;
 using System;
 using System.Collections.Generic;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 
 namespace SkyEditor.CtrToolkit.Ctr
@@ -14,54 +16,64 @@ namespace SkyEditor.CtrToolkit.Ctr
             return tmd;
         }
 
+        public TmdMetadata()
+        {
+            SignatureType = 0x010004;
+            Signature = new byte[0x100];
+            SignatureIssuer = new byte[0x40];
+            var issuer = Encoding.ASCII.GetBytes("Root-CA00000003-CP0000000b");
+            Array.Copy(issuer, SignatureIssuer, issuer.Length);
+            Version = 1;
+            Reserved3 = new byte[0x31];
+            ContentInfoRecordsHash = new byte[0x20];
+            ContentInfoRecords = new ContentInfo[64];
+            for (int i = 0; i < ContentInfoRecords.Length; i++)
+            {
+                ContentInfoRecords[i] = new ContentInfo
+                {
+                    NextRecordsHash = new byte[0x20]
+                };
+            }
+            ContentChunkRecords = Array.Empty<ContentChunk>();
+        }
+
         public TmdMetadata(IReadOnlyBinaryDataAccessor tmdData)
         {
             TmdData = tmdData ?? throw new ArgumentNullException(nameof(tmdData));
         }
 
+        private static (int SignatureLength, int SignaturePadding) GetSignatureFormat(int signatureType)
+        {
+            return signatureType switch
+            {
+                0x010000 => (0x200, 0x3C), // RSA_4096 SHA1 (Unused for 3DS)
+                0x010001 => (0x100, 0x3C), // RSA_2048 SHA1 (Unused for 3DS)
+                0x010002 => (0x3C, 0x40),  // Elliptic Curve with SHA1 (Unused for 3DS)
+                0x010003 => (0x200, 0x3C), // RSA_4096 SHA256
+                0x010004 => (0x100, 0x3C), // RSA_2048 SHA256
+                0x010005 => (0x3C, 0x40),  // ECDSA with SHA256
+                _ => throw new NotSupportedException("Signature type " + signatureType + " not supported"),
+            };
+        }
+
         private async Task Initalize()
         {
-            SignatureType = await TmdData.ReadInt32BigEndianAsync(0);
-            int signatureLength;
-            int signaturePadding;
-            switch (SignatureType)
+            if (TmdData == null)
             {
-                case 0x010000: // RSA_4096 SHA1 (Unused for 3DS)
-                    signatureLength = 0x200;
-                    signaturePadding = 0x3C;
-                    break;
-                case 0x010001: // RSA_2048 SHA1 (Unused for 3DS)
-                    signatureLength = 0x100;
-                    signaturePadding = 0x3C;
-                    break;
-                case 0x010002: // Elliptic Curve with SHA1 (Unused for 3DS)
-                    signatureLength = 0x3C;
-                    signaturePadding = 0x40;
-                    break;
-                case 0x010003: // RSA_4096 SHA256
-                    signatureLength = 0x200;
-                    signaturePadding = 0x3C;
-                    break;
-                case 0x010004: // RSA_2048 SHA256
-                    signatureLength = 0x100;
-                    signaturePadding = 0x3C;
-                    break;
-                case 0x010005: // ECDSA with SHA256
-                    signatureLength = 0x3C;
-                    signaturePadding = 0x40;
-                    break;
-                default:
-                    throw new NotSupportedException("Signature type " + SignatureType + " not supported");
+                throw new InvalidOperationException("TmdData is not initialized.");
             }
+
+            SignatureType = await TmdData.ReadInt32BigEndianAsync(0);
+            var (signatureLength, signaturePadding) = GetSignatureFormat(SignatureType);
 
             Signature = await TmdData.ReadArrayAsync(4, signatureLength);
 
             var afterSignatureOffset = signatureLength + signaturePadding + 4;
             SignatureIssuer = await TmdData.ReadArrayAsync(afterSignatureOffset + 0, 0x40);
-            Version = await TmdData.ReadByteAsync(afterSignatureOffset + 1);
-            CaCrlVersion = await TmdData.ReadByteAsync(afterSignatureOffset + 2);
-            SignerCrlVersion = await TmdData.ReadByteAsync(afterSignatureOffset + 3);
-            Reserved1 = await TmdData.ReadByteAsync(afterSignatureOffset + 4);
+            Version = await TmdData.ReadByteAsync(afterSignatureOffset + 0x40);
+            CaCrlVersion = await TmdData.ReadByteAsync(afterSignatureOffset + 0x41);
+            SignerCrlVersion = await TmdData.ReadByteAsync(afterSignatureOffset + 0x42);
+            Reserved1 = await TmdData.ReadByteAsync(afterSignatureOffset + 0x43);
             SystemVersion = await TmdData.ReadInt64BigEndianAsync(afterSignatureOffset + 0x44);
             TitleId = await TmdData.ReadInt64BigEndianAsync(afterSignatureOffset + 0x4C);
             TitleType = await TmdData.ReadInt32BigEndianAsync(afterSignatureOffset + 0x54);
@@ -107,7 +119,7 @@ namespace SkyEditor.CtrToolkit.Ctr
             ContentChunkRecords = contentChunks.ToArray();
         }
 
-        private IReadOnlyBinaryDataAccessor TmdData { get; set; }
+        private IReadOnlyBinaryDataAccessor? TmdData { get; set; }
 
         public int SignatureType { get; set; } // index: 0, size: 4
 
@@ -209,6 +221,145 @@ namespace SkyEditor.CtrToolkit.Ctr
             public long ContentSize { get; set; } // Index 8, size 8
 
             public byte[] Hash { get; set; } = default!; // Index 0x10, size 0x20
+        }
+
+        public int GetSerializedSize()
+        {
+            var (signatureLength, signaturePadding) = GetSignatureFormat(SignatureType);
+            var afterSignatureOffset = 4 + signatureLength + signaturePadding;
+            var chunkCount = ContentChunkRecords?.Length ?? 0;
+            return afterSignatureOffset + 0x9C4 + (chunkCount * 0x30);
+        }
+
+        public byte[] ToByteArray()
+        {
+            var (signatureLength, signaturePadding) = GetSignatureFormat(SignatureType);
+            var afterSignatureOffset = 4 + signatureLength + signaturePadding;
+            var chunks = ContentChunkRecords ?? Array.Empty<ContentChunk>();
+            ContentCount = (short)chunks.Length;
+
+            var chunksBuffer = new byte[chunks.Length * 0x30];
+            for (int i = 0; i < chunks.Length; i++)
+            {
+                var chunk = chunks[i];
+                var chunkOffset = i * 0x30;
+                WriteInt32BigEndian(chunksBuffer, chunkOffset + 0x00, chunk.ContentId);
+                WriteInt16BigEndian(chunksBuffer, chunkOffset + 0x04, chunk.ContentIndex);
+                WriteInt16BigEndian(chunksBuffer, chunkOffset + 0x06, chunk.ContentType);
+                WriteInt64BigEndian(chunksBuffer, chunkOffset + 0x08, chunk.ContentSize);
+                if (chunk.Hash != null)
+                {
+                    Array.Copy(chunk.Hash, 0, chunksBuffer, chunkOffset + 0x10, Math.Min(chunk.Hash.Length, 0x20));
+                }
+            }
+
+            using var sha256 = SHA256.Create();
+            var chunksHash = sha256.ComputeHash(chunksBuffer);
+
+            if (ContentInfoRecords == null || ContentInfoRecords.Length != 64)
+            {
+                ContentInfoRecords = new ContentInfo[64];
+            }
+            for (int i = 0; i < 64; i++)
+            {
+                if (i == 0)
+                {
+                    ContentInfoRecords[0] = new ContentInfo
+                    {
+                        ContentIndexOffset = 0,
+                        ContentCommandCount = ContentCount,
+                        NextRecordsHash = chunksHash
+                    };
+                }
+                else
+                {
+                    ContentInfoRecords[i] = new ContentInfo
+                    {
+                        ContentIndexOffset = 0,
+                        ContentCommandCount = 0,
+                        NextRecordsHash = new byte[0x20]
+                    };
+                }
+            }
+
+            var contentInfoBuffer = new byte[64 * 0x24];
+            for (int i = 0; i < 64; i++)
+            {
+                var info = ContentInfoRecords[i];
+                var infoOffset = i * 0x24;
+                WriteInt16BigEndian(contentInfoBuffer, infoOffset + 0, info.ContentIndexOffset);
+                WriteInt16BigEndian(contentInfoBuffer, infoOffset + 2, info.ContentCommandCount);
+                if (info.NextRecordsHash != null)
+                {
+                    Array.Copy(info.NextRecordsHash, 0, contentInfoBuffer, infoOffset + 4, Math.Min(info.NextRecordsHash.Length, 0x20));
+                }
+            }
+
+            ContentInfoRecordsHash = sha256.ComputeHash(contentInfoBuffer);
+
+            var buffer = new byte[afterSignatureOffset + 0x9C4 + chunksBuffer.Length];
+            WriteInt32BigEndian(buffer, 0, SignatureType);
+            if (Signature != null)
+            {
+                Array.Copy(Signature, 0, buffer, 4, Math.Min(Signature.Length, signatureLength));
+            }
+
+            if (SignatureIssuer != null)
+            {
+                Array.Copy(SignatureIssuer, 0, buffer, afterSignatureOffset + 0x00, Math.Min(SignatureIssuer.Length, 0x40));
+            }
+            buffer[afterSignatureOffset + 0x40] = Version;
+            buffer[afterSignatureOffset + 0x41] = CaCrlVersion;
+            buffer[afterSignatureOffset + 0x42] = SignerCrlVersion;
+            buffer[afterSignatureOffset + 0x43] = Reserved1;
+            WriteInt64BigEndian(buffer, afterSignatureOffset + 0x44, SystemVersion);
+            WriteInt64BigEndian(buffer, afterSignatureOffset + 0x4C, TitleId);
+            WriteInt32BigEndian(buffer, afterSignatureOffset + 0x54, TitleType);
+            WriteInt16BigEndian(buffer, afterSignatureOffset + 0x58, GroupId);
+            WriteInt32BigEndian(buffer, afterSignatureOffset + 0x5A, SaveDataSize);
+            WriteInt32BigEndian(buffer, afterSignatureOffset + 0x5E, SrlPrivateSaveDataSize);
+            WriteInt32BigEndian(buffer, afterSignatureOffset + 0x62, Reserved2);
+            buffer[afterSignatureOffset + 0x66] = SrlFlag;
+            if (Reserved3 != null)
+            {
+                Array.Copy(Reserved3, 0, buffer, afterSignatureOffset + 0x67, Math.Min(Reserved3.Length, 0x31));
+            }
+            WriteInt32BigEndian(buffer, afterSignatureOffset + 0x98, AccessRights);
+            WriteInt16BigEndian(buffer, afterSignatureOffset + 0x9C, TitleVersion);
+            WriteInt16BigEndian(buffer, afterSignatureOffset + 0x9E, ContentCount);
+            WriteInt16BigEndian(buffer, afterSignatureOffset + 0xA0, BootContent);
+            WriteInt16BigEndian(buffer, afterSignatureOffset + 0xA2, Padding);
+            Array.Copy(ContentInfoRecordsHash, 0, buffer, afterSignatureOffset + 0xA4, 0x20);
+            Array.Copy(contentInfoBuffer, 0, buffer, afterSignatureOffset + 0xC4, contentInfoBuffer.Length);
+            Array.Copy(chunksBuffer, 0, buffer, afterSignatureOffset + 0x9C4, chunksBuffer.Length);
+
+            return buffer;
+        }
+
+        private static void WriteInt16BigEndian(byte[] buffer, int offset, short value)
+        {
+            buffer[offset] = (byte)(value >> 8);
+            buffer[offset + 1] = (byte)value;
+        }
+
+        private static void WriteInt32BigEndian(byte[] buffer, int offset, int value)
+        {
+            buffer[offset] = (byte)(value >> 24);
+            buffer[offset + 1] = (byte)(value >> 16);
+            buffer[offset + 2] = (byte)(value >> 8);
+            buffer[offset + 3] = (byte)value;
+        }
+
+        private static void WriteInt64BigEndian(byte[] buffer, int offset, long value)
+        {
+            buffer[offset] = (byte)(value >> 56);
+            buffer[offset + 1] = (byte)(value >> 48);
+            buffer[offset + 2] = (byte)(value >> 40);
+            buffer[offset + 3] = (byte)(value >> 32);
+            buffer[offset + 4] = (byte)(value >> 24);
+            buffer[offset + 5] = (byte)(value >> 16);
+            buffer[offset + 6] = (byte)(value >> 8);
+            buffer[offset + 7] = (byte)value;
         }
     }
 }

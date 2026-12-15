@@ -416,11 +416,7 @@ namespace SkyEditor.CtrToolkit
         /// <param name="progressReportToken">Optional token for reporting save progress.</param>
         public async Task Save(string filename, CtrRomFormat format, IFileSystem provider, ProgressReportToken? progressReportToken = null)
         {
-            if (format == CtrRomFormat.Cia)
-            {
-                throw new NotImplementedException("Writing CIA files is not yet implemented.");
-            }
-            if (format != CtrRomFormat.Ncsd)
+            if (format != CtrRomFormat.Ncsd && format != CtrRomFormat.Cia)
             {
                 throw new ArgumentOutOfRangeException(nameof(format), $"Unsupported ROM format: {format}");
             }
@@ -453,19 +449,15 @@ namespace SkyEditor.CtrToolkit
                 progressReportToken.Progress = 0;
             }
 
-            CartridgeNcsdHeader ncsdHeader;
-            if (FileSystem.FileExists("/NcsdHeader.bin"))
-            {
-                ncsdHeader = new CartridgeNcsdHeader(FileSystem.ReadAllBytes("/NcsdHeader.bin"));
-            }
-            else
-            {
-                ncsdHeader = new CartridgeNcsdHeader();
-            }
-
             var partitionIndices = new List<int>();
             for (int i = 0; i < 8; i++)
             {
+                if (format == CtrRomFormat.Cia && Container?.IsDlcContainer != true && (i == 6 || i == 7))
+                {
+                    // NCSD partitions 6 and 7 are cartridge system updates (N3DSUpdate / O3DSUpdate) and are not included in CIAs.
+                    continue;
+                }
+
                 if (FileSystem.FileExists("/" + GetHeaderFileName(i)))
                 {
                     partitionIndices.Add(i);
@@ -542,15 +534,11 @@ namespace SkyEditor.CtrToolkit
                 highestPartitionIndex = i;
             }
 
-            var partitions = partitionSlots.Take(highestPartitionIndex + 1).ToArray();
-
             if (progressReportToken != null)
             {
                 ReportSaveProgress(0.5f);
                 progressReportToken.Message = "Writing ROM file...";
             }
-
-            using var ncsd = new NcsdFile(ncsdHeader, partitions!);
 
             var outputDir = Path.GetDirectoryName(filename);
             if (!string.IsNullOrEmpty(outputDir) && !provider.DirectoryExists(outputDir))
@@ -566,8 +554,9 @@ namespace SkyEditor.CtrToolkit
             using var outputFile = new BinaryFile(stream);
 
             long estimatedSize = 0x4000;
-            foreach (var partition in partitions)
+            foreach (var i in partitionIndices)
             {
+                var partition = partitionSlots[i];
                 if (partition != null)
                 {
                     estimatedSize += 0x4000;
@@ -577,7 +566,6 @@ namespace SkyEditor.CtrToolkit
                     estimatedSize += !string.IsNullOrEmpty(partition.PlainRegion) ? partition.PlainRegion!.Length : 0;
                 }
             }
-            outputFile.SetLength(estimatedSize);
 
             ProgressReportToken? writeToken = null;
             if (progressReportToken != null)
@@ -592,12 +580,42 @@ namespace SkyEditor.CtrToolkit
                 };
             }
 
-            await ncsd.WriteBinary(outputFile, writeToken).ConfigureAwait(false);
-
-            var lastPartition = ncsd.Header.Partitions.LastOrDefault(p => p.Length > 0);
-            if (lastPartition.Length > 0)
+            if (format == CtrRomFormat.Ncsd)
             {
-                var actualLength = ((long)lastPartition.Offset + lastPartition.Length) * 0x200;
+                CartridgeNcsdHeader ncsdHeader;
+                if (FileSystem.FileExists("/NcsdHeader.bin"))
+                {
+                    ncsdHeader = new CartridgeNcsdHeader(FileSystem.ReadAllBytes("/NcsdHeader.bin"));
+                }
+                else
+                {
+                    ncsdHeader = new CartridgeNcsdHeader();
+                }
+
+                var partitions = partitionSlots.Take(highestPartitionIndex + 1).ToArray();
+                using var ncsd = new NcsdFile(ncsdHeader, partitions!);
+
+                outputFile.SetLength(estimatedSize);
+                await ncsd.WriteBinary(outputFile, writeToken).ConfigureAwait(false);
+
+                var lastPartition = ncsd.Header.Partitions.LastOrDefault(p => p.Length > 0);
+                if (lastPartition.Length > 0)
+                {
+                    var actualLength = ((long)lastPartition.Offset + lastPartition.Length) * 0x200;
+                    outputFile.SetLength(actualLength);
+                }
+            }
+            else
+            {
+                var builtPartitions = partitionIndices
+                    .Select(i => (Index: i, Partition: partitionSlots[i]!))
+                    .ToArray();
+
+                using var cia = CreateCiaFile(builtPartitions);
+                estimatedSize += cia.CertificateChain.Length + cia.Ticket.Length + (cia.Meta?.Length ?? 0) + 0x4000;
+                outputFile.SetLength(estimatedSize);
+
+                var actualLength = await cia.WriteBinary(outputFile, writeToken).ConfigureAwait(false);
                 outputFile.SetLength(actualLength);
             }
 
@@ -605,6 +623,95 @@ namespace SkyEditor.CtrToolkit
             {
                 progressReportToken.Progress = 1.0f;
                 progressReportToken.IsCompleted = true;
+            }
+        }
+
+        private CiaFile CreateCiaFile((int Index, NcchPartition Partition)[] builtPartitions)
+        {
+            var partitions = builtPartitions.Select(p => p.Partition).ToArray();
+            var firstPartition = partitions[0];
+
+            if (Container is CiaFile sourceCia)
+            {
+                var header = new CiaHeader
+                {
+                    ArchiveHeaderSize = sourceCia.CiaHeader.ArchiveHeaderSize,
+                    Type = sourceCia.CiaHeader.Type,
+                    Version = sourceCia.CiaHeader.Version
+                };
+
+                var sourceTmd = sourceCia.TmdMetadata;
+                var tmd = new TmdMetadata
+                {
+                    SignatureType = 0x010004,
+                    Signature = new byte[0x100],
+                    SignatureIssuer = sourceTmd.SignatureIssuer?.ToArray() ?? new byte[0x40],
+                    Version = sourceTmd.Version,
+                    CaCrlVersion = sourceTmd.CaCrlVersion,
+                    SignerCrlVersion = sourceTmd.SignerCrlVersion,
+                    Reserved1 = sourceTmd.Reserved1,
+                    SystemVersion = sourceTmd.SystemVersion,
+                    TitleId = sourceTmd.TitleId,
+                    TitleType = sourceTmd.TitleType,
+                    GroupId = sourceTmd.GroupId,
+                    SaveDataSize = sourceTmd.SaveDataSize,
+                    SrlPrivateSaveDataSize = sourceTmd.SrlPrivateSaveDataSize,
+                    Reserved2 = sourceTmd.Reserved2,
+                    SrlFlag = sourceTmd.SrlFlag,
+                    Reserved3 = sourceTmd.Reserved3?.ToArray() ?? new byte[0x31],
+                    AccessRights = sourceTmd.AccessRights,
+                    TitleVersion = sourceTmd.TitleVersion,
+                    BootContent = sourceTmd.BootContent,
+                    Padding = sourceTmd.Padding,
+                    ContentChunkRecords = builtPartitions.Select((p, idx) =>
+                    {
+                        var sourceChunk = idx < sourceTmd.ContentChunkRecords.Length ? sourceTmd.ContentChunkRecords[idx] : null;
+                        return new TmdMetadata.ContentChunk
+                        {
+                            ContentId = sourceChunk?.ContentId ?? p.Index,
+                            ContentIndex = sourceChunk?.ContentIndex ?? (short)p.Index,
+                            ContentType = 0,
+                            ContentSize = 0,
+                            Hash = new byte[0x20]
+                        };
+                    }).ToArray()
+                };
+
+                var certChain = sourceCia.CertificateChain.Length > 0
+                    ? sourceCia.CertificateChain.ToArray()
+                    : new byte[CiaFile.DefaultCertificateChainSize];
+                var ticket = sourceCia.Ticket.Length > 0
+                    ? sourceCia.Ticket.ToArray()
+                    : CiaFile.CreateDefaultTicket(tmd.TitleId, tmd.TitleVersion);
+                var meta = sourceCia.Meta?.ToArray();
+
+                return new CiaFile(header, tmd, certChain, ticket, meta, partitions);
+            }
+            else
+            {
+                var titleId = firstPartition.Header?.ProgramId ?? 0;
+                var titleVersion = firstPartition.Header?.Version ?? 0;
+                var header = new CiaHeader();
+                var certChain = new byte[CiaFile.DefaultCertificateChainSize];
+                var ticket = CiaFile.CreateDefaultTicket(titleId, titleVersion);
+                var tmd = new TmdMetadata
+                {
+                    TitleId = titleId,
+                    TitleType = 0x40,
+                    GroupId = firstPartition.Header?.MakerCode ?? 0,
+                    SaveDataSize = (int)(firstPartition.ExHeader?.SystemInformation?.SaveDataSize ?? 0),
+                    TitleVersion = titleVersion,
+                    ContentChunkRecords = builtPartitions.Select(p => new TmdMetadata.ContentChunk
+                    {
+                        ContentId = p.Index,
+                        ContentIndex = (short)p.Index,
+                        ContentType = 0,
+                        ContentSize = 0,
+                        Hash = new byte[0x20]
+                    }).ToArray()
+                };
+
+                return new CiaFile(header, tmd, certChain, ticket, null, partitions);
             }
         }
 

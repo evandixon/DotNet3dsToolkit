@@ -6,6 +6,12 @@ namespace SkyEditor.CtrToolkit.Ctr
 {
     public class CiaHeader
     {
+        public CiaHeader()
+        {
+            ArchiveHeaderSize = 0x2020;
+            ContentIndex = new byte[0x2000];
+        }
+
         public CiaHeader(byte[] data)
         {
             ArchiveHeaderSize = BitConverter.ToInt32(data, 0);
@@ -15,7 +21,7 @@ namespace SkyEditor.CtrToolkit.Ctr
             TicketSize = BitConverter.ToInt32(data, 0xC);
             TmdFileSize = BitConverter.ToInt32(data, 0x10);
             MetaSize = BitConverter.ToInt32(data, 0x14);
-            ContentSize = BitConverter.ToInt32(data, 0x18);
+            ContentSize = BitConverter.ToInt64(data, 0x18);
 
             ContentIndex = new byte[ArchiveHeaderSize - 0x20];
             Array.Copy(data, 0x20, ContentIndex, 0, ContentIndex.Length);
@@ -44,5 +50,30 @@ namespace SkyEditor.CtrToolkit.Ctr
         public long ContentSize { get; set; } // Offset: 0x18, Size: 8
 
         public byte[] ContentIndex { get; set; } // Ofset: 0x20, Size: 0x2000
+
+        public void SetContentIndex(int index)
+        {
+            if (index < 0 || index >= ContentIndex.Length * 8)
+            {
+                throw new ArgumentOutOfRangeException(nameof(index));
+            }
+
+            ContentIndex[index / 8] |= (byte)(0x80 >> (index % 8));
+        }
+
+        public byte[] ToByteArray()
+        {
+            var buffer = new byte[ArchiveHeaderSize];
+            BitConverter.GetBytes(ArchiveHeaderSize).CopyTo(buffer, 0x00);
+            BitConverter.GetBytes(Type).CopyTo(buffer, 0x04);
+            BitConverter.GetBytes(Version).CopyTo(buffer, 0x06);
+            BitConverter.GetBytes(CertificateChainSize).CopyTo(buffer, 0x08);
+            BitConverter.GetBytes(TicketSize).CopyTo(buffer, 0x0C);
+            BitConverter.GetBytes(TmdFileSize).CopyTo(buffer, 0x10);
+            BitConverter.GetBytes(MetaSize).CopyTo(buffer, 0x14);
+            BitConverter.GetBytes(ContentSize).CopyTo(buffer, 0x18);
+            Array.Copy(ContentIndex, 0, buffer, 0x20, Math.Min(ContentIndex.Length, ArchiveHeaderSize - 0x20));
+            return buffer;
+        }
     }
 }

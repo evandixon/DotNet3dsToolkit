@@ -367,11 +367,123 @@ namespace SkyEditor.CtrToolkit.Tests
         }
 
         [Fact]
-        public async Task SaveCiaThrowsNotImplementedException()
+        public async Task SaveCiaThrowsInvalidOperationExceptionWhenNoPartitions()
         {
             using var rom = new ThreeDsRom();
             Func<Task> act = () => rom.Save("test.cia", CtrRomFormat.Cia);
-            await act.Should().ThrowAsync<NotImplementedException>();
+            await act.Should().ThrowAsync<InvalidOperationException>();
+        }
+
+        [Fact]
+        public async Task CanBuildCiaFromDirectory()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "DotNet3dsToolkit.Tests", Guid.NewGuid().ToString());
+            var ciaPath = Path.Combine(tempDir, "test.cia");
+            var repackedCiaPath = Path.Combine(tempDir, "repacked.cia");
+            Directory.CreateDirectory(tempDir);
+
+            try
+            {
+                var romDir = Path.Combine(tempDir, "rom");
+                var romFsDir = Path.Combine(romDir, "RomFS");
+                Directory.CreateDirectory(romFsDir);
+                var helloBytes = new byte[4096];
+                System.Text.Encoding.UTF8.GetBytes("Hello CIA!").CopyTo(helloBytes, 0);
+                await File.WriteAllBytesAsync(Path.Combine(romFsDir, "hello.bin"), helloBytes, TestContext.Current.CancellationToken);
+
+                var headerBytes = new byte[0x200];
+                System.Text.Encoding.ASCII.GetBytes("NCCH").CopyTo(headerBytes, 0x100);
+                BitConverter.GetBytes(0x0004000000123400L).CopyTo(headerBytes, 0x108); // PartitionId
+                BitConverter.GetBytes((short)0x3031).CopyTo(headerBytes, 0x110); // MakerCode
+                BitConverter.GetBytes((short)2).CopyTo(headerBytes, 0x112); // Version
+                BitConverter.GetBytes(0x0004000000123400L).CopyTo(headerBytes, 0x118); // ProgramId
+                System.Text.Encoding.ASCII.GetBytes("CTR-P-TEST").CopyTo(headerBytes, 0x150);
+                await File.WriteAllBytesAsync(Path.Combine(romDir, "Header.bin"), headerBytes, TestContext.Current.CancellationToken);
+
+                using (var sourceRom = ThreeDsRom.LoadFromDirectory(romDir))
+                {
+                    await sourceRom.Save(ciaPath, CtrRomFormat.Cia);
+                }
+
+                using var loadedCiaRom = new ThreeDsRom();
+                await loadedCiaRom.OpenFile(ciaPath);
+                loadedCiaRom.Partitions.Should().HaveCount(1);
+                loadedCiaRom.FileSystem.FileExists("/RomFS/hello.bin").Should().BeTrue();
+                UnsafeCompare(loadedCiaRom.FileSystem.ReadAllBytes("/RomFS/hello.bin"), helloBytes).Should().BeTrue();
+
+                using var ciaBinary = new BinaryFile(ciaPath);
+                using var ciaFile = await CiaFile.Load(ciaBinary);
+                ciaFile.CiaHeader.ArchiveHeaderSize.Should().Be(0x2020);
+                ciaFile.CiaHeader.CertificateChainSize.Should().Be(CiaFile.DefaultCertificateChainSize);
+                ciaFile.CiaHeader.TicketSize.Should().Be(CiaFile.DefaultTicketSize);
+                ciaFile.CiaHeader.ContentIndex[0].Should().Be(0x80);
+                ciaFile.TmdMetadata.TitleId.Should().Be(0x0004000000123400L);
+                ciaFile.TmdMetadata.TitleVersion.Should().Be(2);
+                ciaFile.TmdMetadata.ContentCount.Should().Be(1);
+                ciaFile.TmdMetadata.ContentChunkRecords.Should().HaveCount(1);
+                ciaFile.TmdMetadata.ContentChunkRecords[0].ContentIndex.Should().Be(0);
+                ciaFile.TmdMetadata.ContentChunkRecords[0].ContentType.Should().Be(0);
+
+                // Verify CIA-to-CIA repacking preserves metadata and content
+                await loadedCiaRom.Save(repackedCiaPath, CtrRomFormat.Cia);
+                using var repackedRom = new ThreeDsRom();
+                await repackedRom.OpenFile(repackedCiaPath);
+                await AssertPartitionsEqual(loadedCiaRom, 0, repackedRom, 0);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, true);
+                }
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(NcsdTestData))]
+        [MemberData(nameof(CiaTestData))]
+        public async Task CanBuildCiaFromRom(string filename)
+        {
+            using var originalRom = new ThreeDsRom();
+            await originalRom.OpenFile(filename);
+
+            var tempFilename = "cia-rebuild-" + Path.GetFileName(filename) + ".cia";
+            try
+            {
+                await originalRom.Save(tempFilename, CtrRomFormat.Cia);
+
+                using var newRom = new ThreeDsRom();
+                await newRom.OpenFile(tempFilename);
+
+                var ciaPartitionIndex = 0;
+                for (int i = 0; i < originalRom.Partitions.Length; i++)
+                {
+                    if (originalRom.Partitions[i]?.Header != null)
+                    {
+                        if (i == 6 || i == 7)
+                        {
+                            // Cartridge update partitions are not included in CIAs
+                            continue;
+                        }
+
+                        newRom.Partitions.Length.Should().BeGreaterThan(ciaPartitionIndex);
+                        newRom.Partitions[ciaPartitionIndex].Should().NotBeNull();
+                        newRom.Partitions[ciaPartitionIndex].Header.Should().NotBeNull();
+
+                        await AssertPartitionsEqual(originalRom, i, newRom, ciaPartitionIndex);
+                        ciaPartitionIndex++;
+                    }
+                }
+
+                ciaPartitionIndex.Should().BeGreaterThan(0);
+            }
+            finally
+            {
+                if (File.Exists(tempFilename))
+                {
+                    File.Delete(tempFilename);
+                }
+            }
         }
 
         private async Task AssertPartitionsEqual(ThreeDsRom rom1, int partitionIndex1, ThreeDsRom rom2, int partitionIndex2)
