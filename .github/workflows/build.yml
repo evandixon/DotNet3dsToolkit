@@ -47,6 +47,33 @@ jobs:
         name: nuget
         path: nuget
 
+    - name: Publish CtrToolkitConsole (win-x64)
+      run: dotnet publish CtrToolkitConsole/CtrToolkitConsole.csproj --no-restore -c Release -r win-x64 -o publish/win-x64 -p:Version=$semver
+
+    - name: Upload CtrToolkitConsole (win-x64) artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: CtrToolkitConsole-win-x64
+        path: publish/win-x64
+
+    - name: Publish CtrToolkitConsole (linux-x64)
+      run: dotnet publish CtrToolkitConsole/CtrToolkitConsole.csproj --no-restore -c Release -r linux-x64 -o publish/linux-x64 -p:Version=$semver
+
+    - name: Upload CtrToolkitConsole (linux-x64) artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: CtrToolkitConsole-linux-x64
+        path: publish/linux-x64
+
+    - name: Publish CtrToolkitConsole (osx-x64)
+      run: dotnet publish CtrToolkitConsole/CtrToolkitConsole.csproj --no-restore -c Release -r osx-x64 -o publish/osx-x64 -p:Version=$semver
+
+    - name: Upload CtrToolkitConsole (osx-x64) artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: CtrToolkitConsole-osx-x64
+        path: publish/osx-x64
+
     # Tests require real ROMs which aren't available without a custom build agent, not yet available
     #- name: Test
     #  run: dotnet test --no-build --verbosity normal -c Release
