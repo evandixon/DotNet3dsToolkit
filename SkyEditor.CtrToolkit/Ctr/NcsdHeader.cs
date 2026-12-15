@@ -54,7 +54,7 @@ namespace SkyEditor.CtrToolkit.Ctr
         /// <summary>
         /// RSA-2048 SHA-256 signature of the NCSD header
         /// </summary>
-        public byte[] Signature { get; set; } // Offset: 0, Size: 0x100
+        public byte[] Signature { get; set; } = Array.Empty<byte>(); // Offset: 0, Size: 0x100
 
         /// <summary>
         /// Magic Number 'NCSD'
@@ -76,7 +76,7 @@ namespace SkyEditor.CtrToolkit.Ctr
         // Crypt type offset 0x118, size of each entry: 1 byte
         // Offset and length in media units offset: 0x120, length 4 bytes each
 
-        public NcsdPartitionInfo[] Partitions { get; set; }
+        public NcsdPartitionInfo[] Partitions { get; set; } = Array.Empty<NcsdPartitionInfo>();
 
         public virtual byte[] ToByteArray()
         {

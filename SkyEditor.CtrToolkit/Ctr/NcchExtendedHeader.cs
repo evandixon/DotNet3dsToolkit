@@ -51,8 +51,8 @@ namespace SkyEditor.CtrToolkit.Ctr
         }
 
         // System Control Info
-        public string ApplicationTitle { get; set; } // Offset: 0x0, Size: 0x8
-        public byte[] Reserved1 { get; set; } // Offset: 0x8, Size: 0x5
+        public string ApplicationTitle { get; set; } = default!; // Offset: 0x0, Size: 0x8
+        public byte[] Reserved1 { get; set; } = default!; // Offset: 0x8, Size: 0x5
 
         /// <remarks>
         /// Bit 0: Compress ExefsCode
@@ -60,34 +60,34 @@ namespace SkyEditor.CtrToolkit.Ctr
         /// </remarks>
         public byte Flag { get; set; } // Offset: 0xD, Size: 0x1
         public short RemasterVersion { get; set; } // Offset: 0xE, Size: 0x2
-        public CodeSetInfo TextCodeSetInfo { get; set; } // Offset: 0x10, Size: 0xC
+        public CodeSetInfo TextCodeSetInfo { get; set; } = default!; // Offset: 0x10, Size: 0xC
         public int StackSize { get; set; } // Offset: 0x1C, Size: 0x4
-        public CodeSetInfo ReadOnlyCodeSetInfo { get; set; } // Offset: 0x20, Size: 0xC
+        public CodeSetInfo ReadOnlyCodeSetInfo { get; set; } = default!; // Offset: 0x20, Size: 0xC
         public int Reserved2 { get; set; } // Offset: 0x2C, Size: 0x4
-        public CodeSetInfo DataCodeSetInfo { get; set; } // Offset: 0x30, Size: 0xC
+        public CodeSetInfo DataCodeSetInfo { get; set; } = default!; // Offset: 0x30, Size: 0xC
         public int BssSize { get; set; } // Offset: 0x3C, 0x4
-        public long[] DependencyModuleIds { get; set; } // Offset: 0x40, 0x180 (48x8)
-        public SystemInfo SystemInformation { get; set; } // Offset: 0x1C0, 0x40
+        public long[] DependencyModuleIds { get; set; } = default!; // Offset: 0x40, 0x180 (48x8)
+        public SystemInfo SystemInformation { get; set; } = default!; // Offset: 0x1C0, 0x40
 
         // Access Control Info
-        public Arm11LocalSystemCapabilities LocalSystemCapabilities { get; set; } // Offset: 0x200, Size: 0x170
-        public Arm11KernelCapabilities KernelCapabilities { get; set; } // Offset: 0x370, Size: 0x80
-        public Arm9AccessControl AccessControl { get; set; } // Offset: 0x3F0, Size: 0x10
+        public Arm11LocalSystemCapabilities LocalSystemCapabilities { get; set; } = default!; // Offset: 0x200, Size: 0x170
+        public Arm11KernelCapabilities KernelCapabilities { get; set; } = default!; // Offset: 0x370, Size: 0x80
+        public Arm9AccessControl AccessControl { get; set; } = default!; // Offset: 0x3F0, Size: 0x10
 
         /// <summary>
         /// AccessDesc signature (RSA-2048-SHA256)
         /// </summary>
-        public byte[] AccessDescSignature { get; set; } // Offset: 0x400, Size: 0x100
+        public byte[] AccessDescSignature { get; set; } = default!; // Offset: 0x400, Size: 0x100
 
         /// <summary>
         /// NCCH HDR RSA-2048 public key
         /// </summary>
-        public byte[] NcchHdrPublicKey { get; set; } // Offset: 0x500, Size: 0x100
+        public byte[] NcchHdrPublicKey { get; set; } = default!; // Offset: 0x500, Size: 0x100
 
         /// <summary>
         /// ACI (for limitation of first ACI, which consists of <see cref="LocalSystemCapabilities"/>, <see cref="KernelCapabilities"/>, and <see cref=" AccessControl"/>)
         /// </summary>
-        public byte[] Aci { get; set; } // Offset: 0x600, Size: 0x200
+        public byte[] Aci { get; set; } = default!; // Offset: 0x600, Size: 0x200
         
         /// <summary>
         /// Builds a new byte array from the current values
@@ -186,7 +186,7 @@ namespace SkyEditor.CtrToolkit.Ctr
 
             public long SaveDataSize { get; set; } // Offset: 0x0, Size: 0x8
             public long JumpId { get; set; } // Offset: 0x8, Size: 0x8
-            public byte[] Reserved { get; set; } // Offset: 0x10, Size: 0x30
+            public byte[] Reserved { get; set; } = default!; // Offset: 0x10, Size: 0x30
 
             public byte[] ToByteArray()
             {
@@ -256,14 +256,14 @@ namespace SkyEditor.CtrToolkit.Ctr
 
             public byte Priority { get; set; } // Offset: 0xF, Size: 0x1
 
-            public byte[] ResourceLimitDescriptors { get; set; } // Offset: 0x10, Size: 0x20
+            public byte[] ResourceLimitDescriptors { get; set; } = default!; // Offset: 0x10, Size: 0x20
 
-            public StorageInfo StorageInformation { get; set; } // Offset: 0x30, Size: 0x20
+            public StorageInfo StorageInformation { get; set; } = default!; // Offset: 0x30, Size: 0x20
 
-            public long[] ServiceAccessControl { get; set; } // Offset: 0x50, Size: 0x100 (32* 8)
+            public long[] ServiceAccessControl { get; set; } = default!; // Offset: 0x50, Size: 0x100 (32* 8)
 
-            public long[] ExtendedServiceAccessControl { get; set; } // Offset: 0x150, Size: 0x10 (2*8)
-            public byte[] Reserved { get; set; } // Offset: 0x160, Size: 0xF
+            public long[] ExtendedServiceAccessControl { get; set; } = default!; // Offset: 0x150, Size: 0x10 (2*8)
+            public byte[] Reserved { get; set; } = default!; // Offset: 0x160, Size: 0xF
 
             /// <summary>
             /// Resource limit category. (0 = APPLICATION, 1 = SYS_APPLET, 2 = LIB_APPLET, 3 = OTHER (sysmodules running under the BASE memregion))
@@ -470,8 +470,8 @@ namespace SkyEditor.CtrToolkit.Ctr
                 return capabilities;
             }
 
-            public int[] Descriptors { get; set; } // Offset: 0x0, Size: 0x70 (28*4)
-            public byte[] Reserved { get; set; } // Offset: 0x70, Size: 0x10
+            public int[] Descriptors { get; set; } = default!; // Offset: 0x0, Size: 0x70 (28*4)
+            public byte[] Reserved { get; set; } = default!; // Offset: 0x70, Size: 0x10
 
             public byte[] ToByteArray()
             {
@@ -498,7 +498,7 @@ namespace SkyEditor.CtrToolkit.Ctr
             }
 
             public Descriptor Descriptors { get; set; } // Offset: 0x0, Size: 8
-            public byte[] Descriptors2 { get; set; } // Offset: 0x8, Size: 7
+            public byte[] Descriptors2 { get; set; } = default!; // Offset: 0x8, Size: 7
 
             /// <summary>
             /// ARM9 Descriptor Version. Originally this value had to be ≥ 2. Starting with 9.3.0-X this value has to be either value 2 or value 3.

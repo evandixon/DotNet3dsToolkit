@@ -92,6 +92,11 @@ namespace SkyEditor.CtrToolkit.Ctr
 
         protected async Task Initialize()
         {
+            if (ExeFsData == null)
+            {
+                throw new InvalidOperationException("ExeFsData cannot be null. Initialize can only be called with existing data.");
+            }
+
             var headers = new ExeFsHeader[10];
             var fileData = new byte[10][];
             var hashes = new byte[10][];
@@ -117,7 +122,7 @@ namespace SkyEditor.CtrToolkit.Ctr
             }
         }
 
-        protected IReadOnlyBinaryDataAccessor ExeFsData { get; set; }
+        protected IReadOnlyBinaryDataAccessor? ExeFsData { get; set; }
 
         public Dictionary<string, ExeFsEntry?> Files { get; set; }
 
@@ -139,8 +144,13 @@ namespace SkyEditor.CtrToolkit.Ctr
                 fileSystem.CreateDirectory(directoryName);
             }
 
-            await Files.RunAsyncForEach((KeyValuePair<string, ExeFsEntry> file) =>
+            await Files.RunAsyncForEach((KeyValuePair<string, ExeFsEntry?> file) =>
             {
+                if (file.Value == null)
+                {
+                    return;
+                }
+
                 fileSystem.WriteAllBytes(Path.Combine(directoryName, file.Key), file.Value.RawData);
 
                 if (progressReportToken != null)
@@ -160,6 +170,11 @@ namespace SkyEditor.CtrToolkit.Ctr
             var fileIndex = 0;
             foreach (var file in Files.OrderBy(kv => kv.Key, StringComparer.Ordinal))
             {
+                if (file.Value == null)
+                {
+                    continue;
+                }
+
                 // Header
                 var nameBytes = Encoding.ASCII.GetBytes(file.Key);
                 Array.Copy(nameBytes, 0, header, 0x10 * fileIndex, Math.Min(nameBytes.Length, 8));
@@ -188,7 +203,7 @@ namespace SkyEditor.CtrToolkit.Ctr
         {
             return 0x200 // Header
                 + Files.Values
-                .Where(f => f != null)
+                .OfType<ExeFsEntry>()
                 .Select(f => f.RawData.Length + (0x200 - f.RawData.Length % 0x200))
                 .Sum();
         }
@@ -196,6 +211,7 @@ namespace SkyEditor.CtrToolkit.Ctr
         public bool AreAllHashesValid()
         {
             return Files.Values
+                .OfType<ExeFsEntry>()
                 .Select(f => f.IsFileHashValid())
                 .All(valid => valid);
         }

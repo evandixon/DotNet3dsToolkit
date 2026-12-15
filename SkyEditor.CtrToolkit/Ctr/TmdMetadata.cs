@@ -111,9 +111,9 @@ namespace SkyEditor.CtrToolkit.Ctr
 
         public int SignatureType { get; set; } // index: 0, size: 4
 
-        public byte[] Signature { get; set; } // index: 4, size varies (X). Includes padding to align to nearest 0x40
+        public byte[] Signature { get; set; } = default!; // index: 4, size varies (X). Includes padding to align to nearest 0x40
 
-        public byte[] SignatureIssuer { get; set; } // Index: X + 0x00, size: 0x40
+        public byte[] SignatureIssuer { get; set; } = default!; // Index: X + 0x00, size: 0x40
 
         public byte Version { get; set; } // Index: X + 0x40, size: 1
 
@@ -145,7 +145,7 @@ namespace SkyEditor.CtrToolkit.Ctr
 
         public byte SrlFlag { get; set; } // Index: X + 0x66, size: 1
 
-        public byte[] Reserved3 { get; set; } // Index: X + 0x67, size: 0x31
+        public byte[] Reserved3 { get; set; } = default!; // Index: X + 0x67, size: 0x31
 
         public int AccessRights { get; set; } // Index: X + 0x98, size: 4
 
@@ -160,11 +160,11 @@ namespace SkyEditor.CtrToolkit.Ctr
         /// <summary>
         /// SHA-256 Hash of the Content Info Records
         /// </summary>
-        public byte[] ContentInfoRecordsHash { get; set; } // Index: X + 0xA4, size: 0x20
+        public byte[] ContentInfoRecordsHash { get; set; } = default!; // Index: X + 0xA4, size: 0x20
 
-        public ContentInfo[] ContentInfoRecords { get; set; } // index: X + 0xC4, Size: 0x24 * 64
+        public ContentInfo[] ContentInfoRecords { get; set; } = default!; // index: X + 0xC4, Size: 0x24 * 64
 
-        public ContentChunk[] ContentChunkRecords { get; set; } // index: 0x9C4, size: 0x30 * ContentCount
+        public ContentChunk[] ContentChunkRecords { get; set; } = default!; // index: 0x9C4, size: 0x30 * ContentCount
 
         public class ContentInfo
         {
@@ -175,7 +175,7 @@ namespace SkyEditor.CtrToolkit.Ctr
             /// <summary>
             /// SHA-256 hash of the next k content records that have not been hashed yet 
             /// </summary>
-            public byte[] NextRecordsHash { get; set; } // Index 4, size 0x20
+            public byte[] NextRecordsHash { get; set; } = default!; // Index 4, size 0x20
         }
 
         public class ContentChunk
@@ -208,7 +208,7 @@ namespace SkyEditor.CtrToolkit.Ctr
 
             public long ContentSize { get; set; } // Index 8, size 8
 
-            public byte[] Hash { get; set; } // Index 0x10, size 0x20
+            public byte[] Hash { get; set; } = default!; // Index 0x10, size 0x20
         }
     }
 }

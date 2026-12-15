@@ -218,7 +218,7 @@ namespace SkyEditor.CtrToolkit
                 progressReportToken.IsIndeterminate = false;
             }
 
-            void onExtractionTokenProgressed(object sender, EventArgs e)
+            void onExtractionTokenProgressed(object? sender, EventArgs e)
             {
                 if (progressReportToken != null && extractionProgressedTokens != null)
                 {
@@ -425,12 +425,32 @@ namespace SkyEditor.CtrToolkit
                 throw new ArgumentOutOfRangeException(nameof(format), $"Unsupported ROM format: {format}");
             }
 
+            float maxReportedProgress = 0f;
+            var saveProgressLock = new object();
+            void ReportSaveProgress(float progress)
+            {
+                if (progressReportToken == null)
+                {
+                    return;
+                }
+
+                lock (saveProgressLock)
+                {
+                    var clamped = Math.Min(1f, Math.Max(0f, progress));
+                    if (clamped > maxReportedProgress)
+                    {
+                        maxReportedProgress = clamped;
+                        progressReportToken.Progress = clamped;
+                    }
+                }
+            }
+
             if (progressReportToken != null)
             {
                 progressReportToken.IsIndeterminate = false;
                 progressReportToken.IsCompleted = false;
-                progressReportToken.Progress = 0;
                 progressReportToken.Message = "Building partitions...";
+                progressReportToken.Progress = 0;
             }
 
             CartridgeNcsdHeader ncsdHeader;
@@ -443,15 +463,26 @@ namespace SkyEditor.CtrToolkit
                 ncsdHeader = new CartridgeNcsdHeader();
             }
 
-            var partitionSlots = new NcchPartition?[8];
-            var highestPartitionIndex = -1;
+            var partitionIndices = new List<int>();
             for (int i = 0; i < 8; i++)
             {
-                var headerFilename = "/" + GetHeaderFileName(i);
-                if (!FileSystem.FileExists(headerFilename))
+                if (FileSystem.FileExists("/" + GetHeaderFileName(i)))
                 {
-                    continue;
+                    partitionIndices.Add(i);
                 }
+            }
+
+            if (partitionIndices.Count == 0)
+            {
+                throw new InvalidOperationException("No NCCH partitions found to save.");
+            }
+
+            var partitionSlots = new NcchPartition?[8];
+            var highestPartitionIndex = -1;
+            var builtPartitionCount = 0;
+            foreach (var i in partitionIndices)
+            {
+                var headerFilename = "/" + GetHeaderFileName(i);
 
                 var exHeaderFilename = "/" + GetExHeaderFileName(i);
                 if (!FileSystem.FileExists(exHeaderFilename))
@@ -484,6 +515,20 @@ namespace SkyEditor.CtrToolkit
                     logoFilename = null;
                 }
 
+                ProcessingProgressedToken? partitionBuildToken = null;
+                if (progressReportToken != null)
+                {
+                    var completedCount = builtPartitionCount;
+                    partitionBuildToken = new ProcessingProgressedToken();
+                    partitionBuildToken.ProgressChanged += (_, _) =>
+                    {
+                        var partitionProgress = partitionBuildToken.IsIndeterminate
+                            ? 0f
+                            : Math.Min(1f, Math.Max(0f, partitionBuildToken.Progress));
+                        ReportSaveProgress(0.5f * ((completedCount + partitionProgress) / partitionIndices.Count));
+                    };
+                }
+
                 partitionSlots[i] = await NcchPartition.Build(
                     headerFilename,
                     exHeaderFilename,
@@ -491,20 +536,17 @@ namespace SkyEditor.CtrToolkit
                     romFsDirName,
                     plainRegionFilename,
                     logoFilename,
-                    FileSystem).ConfigureAwait(false);
+                    FileSystem,
+                    partitionBuildToken).ConfigureAwait(false);
+                builtPartitionCount++;
                 highestPartitionIndex = i;
-            }
-
-            if (highestPartitionIndex < 0)
-            {
-                throw new InvalidOperationException("No NCCH partitions found to save.");
             }
 
             var partitions = partitionSlots.Take(highestPartitionIndex + 1).ToArray();
 
             if (progressReportToken != null)
             {
-                progressReportToken.Progress = 0.5f;
+                ReportSaveProgress(0.5f);
                 progressReportToken.Message = "Writing ROM file...";
             }
 
@@ -537,7 +579,20 @@ namespace SkyEditor.CtrToolkit
             }
             outputFile.SetLength(estimatedSize);
 
-            await ncsd.WriteBinary(outputFile).ConfigureAwait(false);
+            ProgressReportToken? writeToken = null;
+            if (progressReportToken != null)
+            {
+                writeToken = new ProgressReportToken();
+                writeToken.ProgressChanged += (_, _) =>
+                {
+                    var writeProgress = writeToken.IsIndeterminate
+                        ? 0f
+                        : Math.Min(1f, Math.Max(0f, writeToken.Progress));
+                    ReportSaveProgress(0.5f + (0.5f * writeProgress));
+                };
+            }
+
+            await ncsd.WriteBinary(outputFile, writeToken).ConfigureAwait(false);
 
             var lastPartition = ncsd.Header.Partitions.LastOrDefault(p => p.Length > 0);
             if (lastPartition.Length > 0)

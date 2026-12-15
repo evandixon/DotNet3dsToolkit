@@ -58,11 +58,11 @@ namespace SkyEditor.CtrToolkit.Ctr
 
         private IReadOnlyBinaryDataAccessor CiaData { get; set; }
 
-        public CiaHeader CiaHeader { get; private set; }
+        public CiaHeader CiaHeader { get; private set; } = default!;
 
-        public TmdMetadata TmdMetadata { get; private set; }
+        public TmdMetadata TmdMetadata { get; private set; } = default!;
 
-        public NcchPartition[] Partitions { get; private set; }
+        public NcchPartition[] Partitions { get; private set; } = default!;
 
         public bool IsDlcContainer { get; private set; }
 

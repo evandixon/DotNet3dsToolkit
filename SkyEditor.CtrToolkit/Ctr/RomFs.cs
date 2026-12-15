@@ -93,7 +93,7 @@ namespace SkyEditor.CtrToolkit.Ctr
                         throw new Exception("Temporary file not found");
                     }
 
-                    data = new FileDeletingBinaryFile(tempFilename);
+                    data = new FileDeletingBinaryFile(tempFilename!);
                 }
                 else if (stream is MemoryStream memoryStream)
                 {
@@ -178,7 +178,7 @@ namespace SkyEditor.CtrToolkit.Ctr
 
         private IvfcLevelLocation[] LevelLocations { get; }
 
-        public IvfcLevel Level3 { get; private set; }
+        public IvfcLevel Level3 { get; private set; } = default!;
 
         private long BodyOffset { get; }
 
@@ -275,7 +275,6 @@ namespace SkyEditor.CtrToolkit.Ctr
             if (Data is IDisposable disposableData)
             {
                 disposableData.Dispose();
-                disposableData = null;
             }   
         }
 
@@ -430,11 +429,11 @@ namespace SkyEditor.CtrToolkit.Ctr
             /// <summary>
             /// Directory Name (Unicode)
             /// </summary>
-            public string Name { get; set; }
+            public string Name { get; set; } = default!;
 
-            public List<DirectoryMetadata> ChildDirectories { get; set; }
+            public List<DirectoryMetadata> ChildDirectories { get; set; } = default!;
 
-            public List<FileMetadata> ChildFiles { get; set; }
+            public List<FileMetadata> ChildFiles { get; set; } = default!;
 
             public async Task LoadChildDirectories()
             {
@@ -540,7 +539,7 @@ namespace SkyEditor.CtrToolkit.Ctr
             /// <summary>
             /// File Name (Unicode)
             /// </summary>
-            public string Name { get; set; } // Offset: 0x20
+            public string Name { get; set; } = default!; // Offset: 0x20
 
             public IReadOnlyBinaryDataAccessor GetDataReference()
             {
@@ -650,10 +649,10 @@ namespace SkyEditor.CtrToolkit.Ctr
 
             public IvfcLevelHeader Header { get; } // Offset: 0, size: 0x28
 
-            public byte[] DirectoryHashKeyTable { get; private set; }
-            public DirectoryMetadata RootDirectoryMetadataTable { get; private set; }
-            public byte[] FileHashKeyTable { get; private set; }
-            public FileMetadata[] RootFiles { get; private set; }
+            public byte[] DirectoryHashKeyTable { get; private set; } = default!;
+            public DirectoryMetadata RootDirectoryMetadataTable { get; private set; } = default!;
+            public byte[] FileHashKeyTable { get; private set; } = default!;
+            public FileMetadata[] RootFiles { get; private set; } = default!;
 
             /// <remarks>
             /// Source code: https://www.3dbrew.org/wiki/RomFS

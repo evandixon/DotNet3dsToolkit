@@ -314,7 +314,7 @@ namespace SkyEditor.CtrToolkit.RomFsBuilder
             {
                 var fileName = Path.GetFileName(Entries[i].FullName);
                 Romfs_FileEntry Entry = new Romfs_FileEntry();
-                string DirPath = Path.GetDirectoryName(Entries[i].FullName);
+                string DirPath = Path.GetDirectoryName(Entries[i].FullName) ?? "";
                 int ParentIndex = GetRomfsDirEntry(DirPath);
                 Entry.FullName = Entries[i].FullName;
                 Entry.Offset = this.FileTableLen;
@@ -450,7 +450,7 @@ namespace SkyEditor.CtrToolkit.RomFsBuilder
         public class Romfs_InfoHeader
         {
             public int HeaderLength { get; set; }
-            public Romfs_SectionHeader[] Sections { get; set; }
+            public Romfs_SectionHeader[] Sections { get; set; } = default!;
             public int DataOffset { get; set; }
         }
 
@@ -461,8 +461,8 @@ namespace SkyEditor.CtrToolkit.RomFsBuilder
             public int ChildOffset { get; set; }
             public int FileOffset { get; set; }
             public int HashKeyPointer { get; set; }
-            public string Name { get; set; }
-            public string FullName { get; set; }
+            public string Name { get; set; } = default!;
+            public string FullName { get; set; } = default!;
             public int Offset { get; set; }
         }
 
@@ -474,8 +474,8 @@ namespace SkyEditor.CtrToolkit.RomFsBuilder
             public long DataSize { get; set; }
             public int HashKeyPointer { get; set; }
             public int NameSize { get; set; }
-            public string Name { get; set; }
-            public string FullName { get; set; }
+            public string Name { get; set; } = default!;
+            public string FullName { get; set; } = default!;
             public int Offset { get; set; }
         }
     }

@@ -1,6 +1,7 @@
 using SkyEditor.IO;
 using SkyEditor.IO.Binary;
 using SkyEditor.IO.FileSystem;
+using SkyEditor.Utilities.AsyncFor;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -53,12 +54,24 @@ namespace SkyEditor.CtrToolkit.Ctr
         {
             ProcessingProgressedToken? exefsToken = null;
             ProcessingProgressedToken? romfsToken = null;
+            var progressLock = new object();
             void ReportProgress()
             {
-                if (progressToken != null)
+                if (progressToken == null)
                 {
-                    progressToken.TotalFileCount = (exefsToken?.TotalFileCount + romfsToken?.TotalFileCount).GetValueOrDefault();
-                    progressToken.ProcessedFileCount = (exefsToken?.ProcessedFileCount + romfsToken?.ProcessedFileCount).GetValueOrDefault();
+                    return;
+                }
+
+                lock (progressLock)
+                {
+                    if (romfsToken != null && romfsToken.TotalFileCount == 0)
+                    {
+                        return;
+                    }
+
+                    var total = (exefsToken?.TotalFileCount ?? 0) + (romfsToken?.TotalFileCount ?? 0);
+                    var processed = (exefsToken?.ProcessedFileCount ?? 0) + (romfsToken?.ProcessedFileCount ?? 0);
+                    progressToken.SetFileCounts(processed, total);
                 }
             };
 
@@ -70,7 +83,7 @@ namespace SkyEditor.CtrToolkit.Ctr
                     exefsToken = new ProcessingProgressedToken();
                     exefsToken.FileCountChanged += (sender, e) => ReportProgress();
                 }
-                exeFsTask = Task.Run<ExeFs?>(async () => await ExeFs.Build(exeFsDirectory, fileSystem, exefsToken).ConfigureAwait(false));
+                exeFsTask = Task.Run<ExeFs?>(async () => await ExeFs.Build(exeFsDirectory!, fileSystem, exefsToken).ConfigureAwait(false));
             }
             else
             {
@@ -85,7 +98,7 @@ namespace SkyEditor.CtrToolkit.Ctr
                     romfsToken = new ProcessingProgressedToken();
                     romfsToken.FileCountChanged += (sender, e) => ReportProgress();
                 }
-                romFsTask = Task.Run<RomFs?>(async () => await RomFs.Build(romFsDiretory, fileSystem, romfsToken).ConfigureAwait(false));
+                romFsTask = Task.Run<RomFs?>(async () => await RomFs.Build(romFsDiretory!, fileSystem, romfsToken).ConfigureAwait(false));
             }
             else
             {
@@ -104,13 +117,13 @@ namespace SkyEditor.CtrToolkit.Ctr
             string? plainRegion = null;
             if (!string.IsNullOrEmpty(plainRegionFilename))
             {
-                plainRegion = fileSystem.ReadAllText(plainRegionFilename);
+                plainRegion = fileSystem.ReadAllText(plainRegionFilename!);
             }
 
             byte[]? logo = null;
             if (!string.IsNullOrEmpty(logoFilename))
             {
-                logo = fileSystem.ReadAllBytes(logoFilename);
+                logo = fileSystem.ReadAllBytes(logoFilename!);
             }
 
             return new NcchPartition(await romFsTask, await exeFsTask, header, exHeader, plainRegion, logo);
@@ -170,8 +183,9 @@ namespace SkyEditor.CtrToolkit.Ctr
         /// Writes the current state of the NCCH partition to the given binary data accessor
         /// </summary>
         /// <param name="data">Data accessor to receive the binary data</param>
+        /// <param name="progressToken">Optional token for reporting write progress</param>
         /// <returns>A long representing the total length of data written</returns>
-        public async Task<long> WriteBinary(IWriteOnlyBinaryDataAccessor data)
+        public async Task<long> WriteBinary(IWriteOnlyBinaryDataAccessor data, ProgressReportToken? progressToken = null)
         {
             // Get the data
             var exheader = ExHeader?.ToByteArray();
@@ -186,12 +200,33 @@ namespace SkyEditor.CtrToolkit.Ctr
             var romFs = RomFs?.Data;
             var romFsOffset = 0;
 
+            long totalBytesToWrite = 0x200L
+                + (exheader?.Length ?? 0)
+                + (plainRegion?.Length ?? 0)
+                + (Logo?.Length ?? 0)
+                + (exeFs?.Length ?? 0)
+                + (romFs?.Length ?? 0);
+            long bytesWritten = 0;
+
+            void ReportProgress(long delta)
+            {
+                if (progressToken == null || totalBytesToWrite <= 0)
+                {
+                    return;
+                }
+
+                bytesWritten += delta;
+                progressToken.IsIndeterminate = false;
+                progressToken.Progress = Math.Min(1f, (float)bytesWritten / totalBytesToWrite);
+            }
+
             // Write the data
             var offset = 0x200; // Skip the header, write it last
             if (exheader != null)
             {
                 await data.WriteAsync(offset, exheader);
                 offset += exheader.Length;
+                ReportProgress(exheader.Length);
             }
             if (plainRegion != null)
             {
@@ -202,6 +237,7 @@ namespace SkyEditor.CtrToolkit.Ctr
                 var padding = new byte[0x200 - plainRegion.Length % 0x200];
                 await data.WriteAsync(offset, padding);
                 offset += padding.Length;
+                ReportProgress(plainRegion.Length);
             }
             if (Logo != null)
             {
@@ -212,6 +248,7 @@ namespace SkyEditor.CtrToolkit.Ctr
                 var padding = new byte[0x200 - Logo.Length % 0x200];
                 await data.WriteAsync(offset, padding);
                 offset += padding.Length;
+                ReportProgress(Logo.Length);
             }
             if (exeFs != null)
             {
@@ -222,6 +259,7 @@ namespace SkyEditor.CtrToolkit.Ctr
                 var padding = new byte[0x200 - exeFs.Length % 0x200];
                 await data.WriteAsync(offset, padding);
                 offset += padding.Length;
+                ReportProgress(exeFs.Length);
             }
             if (romFs != null)
             {
@@ -233,6 +271,7 @@ namespace SkyEditor.CtrToolkit.Ctr
                     var block = await romFs.ReadArrayAsync(i, length);
                     await data.WriteAsync(offset, block);
                     offset += length;
+                    ReportProgress(length);
                 }
 
                 var padding = new byte[0x200 - romFs.Length % 0x200];
@@ -243,7 +282,7 @@ namespace SkyEditor.CtrToolkit.Ctr
             // Create a new header
             using var sha = SHA256.Create();
 
-            var header = NcchHeader.Copy(this.Header);
+            var header = NcchHeader.Copy(this.Header ?? throw new InvalidOperationException("Cannot write NCCH partition without a header."));
             header.Signature = new byte[0x100]; // We lack the 3DS's private key, so leave out the signature
             header.ContentSize = (offset + MediaUnitSize - 1) / MediaUnitSize; // offset/MediaUnitSize, but rounding up
             header.ContentLockSeedHash = 0; // Unknown, left blank by SciresM's 3DS Builder
@@ -278,10 +317,16 @@ namespace SkyEditor.CtrToolkit.Ctr
             header.RomFsSize = ((int)(romFs?.Length ?? 0) + MediaUnitSize - 1) / MediaUnitSize;
             header.RomFsHashRegionSize = ((RomFs?.Header?.MasterHashSize ?? 0) + MediaUnitSize - 1) / MediaUnitSize;
             header.ExeFsSuperblockHash = ExeFs?.GetSuperblockHash() ?? new byte[0x20];
-            header.RomFsSuperblockHash = RomFs != null ? await RomFs.GetSuperblockHash(sha, romFs, RomFs.Header) : new byte[0x20];
+            header.RomFsSuperblockHash = (RomFs != null && romFs != null) ? await RomFs.GetSuperblockHash(sha, romFs, RomFs.Header) : new byte[0x20];
 
             var headerData = await header.ToBinary().ReadArrayAsync();
             await data.WriteAsync(0, headerData);
+            ReportProgress(0x200);
+            if (progressToken != null)
+            {
+                progressToken.Progress = 1.0f;
+                progressToken.IsCompleted = true;
+            }
 
             return offset;
         }
@@ -443,12 +488,12 @@ namespace SkyEditor.CtrToolkit.Ctr
             /// <summary>
             /// RSA-2048 signature of the NCCH header, using SHA-256.
             /// </summary>
-            public byte[] Signature { get; set; } // Offset: 0x0, size: 0x100
+            public byte[] Signature { get; set; } = default!; // Offset: 0x0, size: 0x100
 
             /// <summary>
             /// Magic ID, always 'NCCH'
             /// </summary>
-            public string Magic { get; set; } // Offset: 0x100, size: : 0x4
+            public string Magic { get; set; } = default!; // Offset: 0x100, size: : 0x4
 
             /// <summary>
             /// Content size, in media units (1 media unit = 0x200 bytes)
@@ -473,19 +518,19 @@ namespace SkyEditor.CtrToolkit.Ctr
             /// </summary>
             public long ProgramId { get; set; } // Offset: 0x118, size: 8
 
-            public byte[] Reserved1 { get; set; } // Offset: 0x120, size: 0x10
+            public byte[] Reserved1 { get; set; } = default!; // Offset: 0x120, size: 0x10
 
             /// <summary>
             /// Logo Region SHA-256 hash. (For applications built with SDK 5+) (Supported from firmware: 5.0.0-11)
             /// </summary>
-            public byte[] LogoRegionHash { get; set; } // Offset: 0x130, size: 0x20
+            public byte[] LogoRegionHash { get; set; } = default!; // Offset: 0x130, size: 0x20
 
-            public string ProductCode { get; set; } // Offset: 0x150, size: 0x10
+            public string ProductCode { get; set; } = default!; // Offset: 0x150, size: 0x10
 
             /// <summary>
             /// Extended header SHA-256 hash (SHA256 of 2x Alignment Size, beginning at 0x0 of ExHeader)
             /// </summary>
-            public byte[] ExHeaderHash { get; set; } // Offset: 0x160, size: 0x20
+            public byte[] ExHeaderHash { get; set; } = default!; // Offset: 0x160, size: 0x20
 
             /// <summary>
             /// Extended header size, in bytes
@@ -501,7 +546,7 @@ namespace SkyEditor.CtrToolkit.Ctr
             /// 6	Content Unit Size i.e.u32 ContentUnitSize = 0x200 * 2 ^ flags[6];
             /// 7	Bit-masks: FixedCryptoKey = 0x1, NoMountRomFs = 0x2, NoCrypto = 0x4, using a new keyY generator = 0x20(starting with FIRM 9.6.0 - X).
             /// </summary>
-            public byte[] Flags { get; set; } // Offset: 0x188, size: 8
+            public byte[] Flags { get; set; } = default!; // Offset: 0x188, size: 8
 
             /// <summary>
             /// Plain region offset, in media units
@@ -560,12 +605,12 @@ namespace SkyEditor.CtrToolkit.Ctr
             /// <summary>
             /// ExeFS superblock SHA-256 hash - (SHA-256 hash, starting at 0x0 of the ExeFS over the number of media units specified in the ExeFS hash region size)
             /// </summary>
-            public byte[] ExeFsSuperblockHash { get; set; } // Offset: 0x1C0, size: 0x20
+            public byte[] ExeFsSuperblockHash { get; set; } = default!; // Offset: 0x1C0, size: 0x20
 
             /// <summary>
             /// RomFS superblock SHA-256 hash - (SHA-256 hash, starting at 0x0 of the RomFS over the number of media units specified in the RomFS hash region size)
             /// </summary>
-            public byte[] RomFsSuperblockHash { get; set; } // Offset: 0x1E0, size: 0x20
+            public byte[] RomFsSuperblockHash { get; set; } = default!; // Offset: 0x1E0, size: 0x20
         }
         #endregion
     }

@@ -1,5 +1,6 @@
 using SkyEditor.IO.FileSystem;
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -78,11 +79,15 @@ namespace SkyEditor.CtrToolkit.RomFsBuilder
                 outputStream.Seek((long)(baseOfs + (long)RomFiles[i].Offset), SeekOrigin.Begin);
                 using (var inStream = fileSystem.OpenFileReadOnly(RomFiles[i].FullName))
                 {
-                    while (inStream.Position < inStream.Length)
+                    if (inStream.Length > 0)
                     {
-                        byte[] buffer = new byte[inStream.Length - inStream.Position > 0x100000 ? 0x100000 : inStream.Length - inStream.Position];
-                        inStream.Read(buffer, 0, buffer.Length);
-                        outputStream.Write(buffer, 0, buffer.Length);
+                        byte[] buffer = new byte[(int)Math.Min(0x100000, inStream.Length)];
+                        while (inStream.Position < inStream.Length)
+                        {
+                            int chunkSize = (int)Math.Min(buffer.Length, inStream.Length - inStream.Position);
+                            ReadExactly(inStream, buffer.AsSpan(0, chunkSize));
+                            outputStream.Write(buffer, 0, chunkSize);
+                        }
                     }
                 }
 
@@ -95,24 +100,36 @@ namespace SkyEditor.CtrToolkit.RomFsBuilder
             long hashBaseOfs = BitMath.Align(outputStream.Position, ivfcLevels[2].HashBlockSize);
             long hOfs = BitMath.Align(MasterHashLen, ivfcLevels[0].HashBlockSize);
             long cOfs = hashBaseOfs + ivfcLevels[1].HashOffset;
-            SHA256Managed sha = new SHA256Managed();
+            using SHA256 sha = SHA256.Create();
+#if NET5_0_OR_GREATER
+            const int MaxStackAllocSize = 0x1000;
+            Span<byte> hashStackBuffer = stackalloc byte[0x20];
+            Span<byte> blockStackBuffer = stackalloc byte[MaxStackAllocSize];
+#endif
             for (int i = ivfcLevels.Length - 1; i >= 0; i--)
             {
                 // Computing Level {i} Hashes...
-                byte[] buffer = new byte[(int)ivfcLevels[i].HashBlockSize];
-                if (progressToken != null)
-                {
-                    progressToken.ProcessedFileCount = 0;
-                    progressToken.TotalFileCount = (int)(ivfcLevels[i].DataSize / ivfcLevels[i].HashBlockSize);
-                }
+                int blockSize = (int)ivfcLevels[i].HashBlockSize;
+#if NET5_0_OR_GREATER
+                Span<byte> buffer = blockSize <= MaxStackAllocSize
+                    ? blockStackBuffer.Slice(0, blockSize)
+                    : new byte[blockSize];
+#else
+                byte[] buffer = new byte[blockSize];
+#endif
                 for (long ofs = 0; ofs < (long)ivfcLevels[i].DataSize; ofs += ivfcLevels[i].HashBlockSize)
                 {
                     outputStream.Seek(hOfs, SeekOrigin.Begin);
-                    outputStream.Read(buffer, 0, (int)ivfcLevels[i].HashBlockSize);
+                    ReadExactly(outputStream, buffer);
                     hOfs = outputStream.Position;
-                    byte[] hash = sha.ComputeHash(buffer);
                     outputStream.Seek(cOfs, SeekOrigin.Begin);
+#if NET5_0_OR_GREATER
+                    sha.TryComputeHash(buffer, hashStackBuffer, out _);
+                    outputStream.Write(hashStackBuffer);
+#else
+                    byte[] hash = sha.ComputeHash(buffer);
                     outputStream.Write(hash, 0, hash.Length);
+#endif
                     cOfs = outputStream.Position;
 
                     if (progressToken != null)
@@ -144,11 +161,47 @@ namespace SkyEditor.CtrToolkit.RomFsBuilder
                 }
             }
             outputStream.Seek(0, SeekOrigin.Begin);
-            var SuperBlockLen = BitMath.Align(MasterHashLen + 0x60, MEDIA_UNIT_SIZE);
-            byte[] MasterHashes = new byte[SuperBlockLen];
-            outputStream.Read(MasterHashes, 0, (int)SuperBlockLen);
-            SuperBlockHash = sha.ComputeHash(MasterHashes);
+            int superBlockLen = (int)BitMath.Align(MasterHashLen + 0x60, MEDIA_UNIT_SIZE);
+#if NET5_0_OR_GREATER
+            Span<byte> masterHashes = superBlockLen <= MaxStackAllocSize
+                ? stackalloc byte[superBlockLen]
+                : new byte[superBlockLen];
+            ReadExactly(outputStream, masterHashes);
+            sha.TryComputeHash(masterHashes, SuperBlockHash, out _);
+#else
+            byte[] masterHashes = new byte[superBlockLen];
+            ReadExactly(outputStream, masterHashes);
+            SuperBlockHash = sha.ComputeHash(masterHashes);
+#endif
 
+        }
+
+        private static void ReadExactly(Stream stream, Span<byte> buffer)
+        {
+#if NET7_0_OR_GREATER
+            stream.ReadExactly(buffer);
+#else
+            byte[] temp = ArrayPool<byte>.Shared.Rent(Math.Min(buffer.Length, 81920));
+            try
+            {
+                int totalRead = 0;
+                while (totalRead < buffer.Length)
+                {
+                    int toRead = Math.Min(buffer.Length - totalRead, temp.Length);
+                    int read = stream.Read(temp, 0, toRead);
+                    if (read == 0)
+                    {
+                        throw new EndOfStreamException();
+                    }
+                    temp.AsSpan(0, read).CopyTo(buffer.Slice(totalRead));
+                    totalRead += read;
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(temp);
+            }
+#endif
         }
     }
 
@@ -189,7 +242,7 @@ namespace SkyEditor.CtrToolkit.RomFsBuilder
 
     public class FileToAdd
     {
-        public string FilePath { get; set; }
+        public string FilePath { get; set; } = default!;
         public long Offset { get; set; }
         public long Size { get; set; }
     }
