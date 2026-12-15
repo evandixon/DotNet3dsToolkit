@@ -1,16 +1,11 @@
+using AwesomeAssertions;
 using SkyEditor.CtrToolkit.Ctr;
-using FluentAssertions;
-using SkyEditor.IO;
 using SkyEditor.IO.Binary;
-using SkyEditor.IO.FileSystem;
 using SkyEditor.Utilities.AsyncFor;
 using System;
-using System.Collections;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Xunit;
@@ -294,26 +289,82 @@ namespace SkyEditor.CtrToolkit.Tests
         [MemberData(nameof(CiaTestData))]
         public async Task CanRebuildNcsdPartitions(string filename)
         {
-            throw new NotImplementedException();
+            using var originalRom = new ThreeDsRom();
+            await originalRom.OpenFile(filename);
+
+            var tempFilename = "ncsd-rebuild-" + Path.GetFileName(filename) + ".3ds";
+            try
+            {
+                await originalRom.Save(tempFilename, CtrRomFormat.Ncsd);
+
+                using var newRom = new ThreeDsRom();
+                await newRom.OpenFile(tempFilename);
+
+                for (int i = 0; i < originalRom.Partitions.Length; i++)
+                {
+                    if (originalRom.Partitions[i]?.Header != null)
+                    {
+                        newRom.Partitions.Length.Should().BeGreaterThan(i);
+                        newRom.Partitions[i].Should().NotBeNull();
+                        newRom.Partitions[i].Header.Should().NotBeNull();
+
+                        await AssertPartitionsEqual(originalRom, i, newRom, i);
+                    }
+                }
+            }
+            finally
+            {
+                if (File.Exists(tempFilename))
+                {
+                    File.Delete(tempFilename);
+                }
+            }
         }
 
-        //[Theory]
-        //[MemberData(nameof(NcsdTestData))]
-        //[MemberData(nameof(CiaTestData))]
-        //public async Task CanExtractNcchPartitions(string filename)
-        //{
-        //    using var originalRom = new ThreeDsRom();
-        //    await originalRom.OpenFile(filename);
+        [Theory]
+        [MemberData(nameof(NcsdTestData))]
+        [MemberData(nameof(CiaTestData))]
+        public async Task CanExtractNcchPartitions(string filename)
+        {
+            using var originalRom = new ThreeDsRom();
+            await originalRom.OpenFile(filename);
 
-        //    for (int i = 0; i < originalRom.Partitions.Length; i++)
-        //    {
-        //        var partition = originalRom.Partitions[i];
-        //        if (partition != null)
-        //        {
-        //            File.WriteAllBytes(filename + "." + i.ToString() + ".cxi", partition.RawData.ReadArray());
-        //        }
-        //    }
-        //}
+            var extractedCount = 0;
+            for (int i = 0; i < originalRom.Partitions.Length; i++)
+            {
+                var partition = originalRom.Partitions[i];
+                if (partition?.Header != null)
+                {
+                    partition.RawData.Should().NotBeNull();
+
+                    var tempFilename = "ncch-extract-" + Path.GetFileName(filename) + "." + i + ".cxi";
+                    try
+                    {
+                        await File.WriteAllBytesAsync(tempFilename, await partition.RawData!.ReadArrayAsync(), TestContext.Current.CancellationToken);
+
+                        using var extractedRom = new ThreeDsRom();
+                        await extractedRom.OpenFile(tempFilename);
+
+                        extractedRom.Partitions.Should().NotBeNullOrEmpty();
+                        extractedRom.Partitions[0]?.Header.Should().NotBeNull();
+                        extractedRom.Partitions[0]!.Header!.Magic.Should().Be("NCCH");
+
+                        await AssertPartitionsEqual(originalRom, i, extractedRom, 0);
+
+                        extractedCount++;
+                    }
+                    finally
+                    {
+                        if (File.Exists(tempFilename))
+                        {
+                            File.Delete(tempFilename);
+                        }
+                    }
+                }
+            }
+
+            extractedCount.Should().BeGreaterThan(0);
+        }
 
         [Fact]
         public async Task SaveCiaThrowsNotImplementedException()
@@ -321,6 +372,42 @@ namespace SkyEditor.CtrToolkit.Tests
             using var rom = new ThreeDsRom();
             Func<Task> act = () => rom.Save("test.cia", CtrRomFormat.Cia);
             await act.Should().ThrowAsync<NotImplementedException>();
+        }
+
+        private async Task AssertPartitionsEqual(ThreeDsRom rom1, int partitionIndex1, ThreeDsRom rom2, int partitionIndex2)
+        {
+            var romFsDir1 = "/" + rom1.GetRomFsDirectoryName(partitionIndex1);
+            var romFsDir2 = "/" + rom2.GetRomFsDirectoryName(partitionIndex2);
+            if (rom1.FileSystem.DirectoryExists(romFsDir1))
+            {
+                await AssertDirectoriesEqual(romFsDir1, rom1.FileSystem, romFsDir2, rom2.FileSystem);
+            }
+
+            var exeFsDir1 = "/" + ThreeDsRom.GetExeFsDirectoryName(partitionIndex1);
+            var exeFsDir2 = "/" + ThreeDsRom.GetExeFsDirectoryName(partitionIndex2);
+            if (rom1.FileSystem.DirectoryExists(exeFsDir1))
+            {
+                await AssertDirectoriesEqual(exeFsDir1, rom1.FileSystem, exeFsDir2, rom2.FileSystem);
+            }
+
+            var fileGetters = new Func<int, string>[]
+            {
+                ThreeDsRom.GetExHeaderFileName,
+                ThreeDsRom.GetPlainRegionFileName,
+                ThreeDsRom.GetLogoFileName,
+            };
+
+            foreach (var getFileName in fileGetters)
+            {
+                var file1 = "/" + getFileName(partitionIndex1);
+                var file2 = "/" + getFileName(partitionIndex2);
+                if (rom1.FileSystem.FileExists(file1))
+                {
+                    var data1 = rom1.FileSystem.ReadAllBytes(file1);
+                    var data2 = rom2.FileSystem.ReadAllBytes(file2);
+                    UnsafeCompare(data1, data2).Should().BeTrue();
+                }
+            }
         }
 
         private async Task AssertDirectoriesEqual(string directory1, CtrFileSystem fileSystem1, string directory2, CtrFileSystem filesystem2)
