@@ -1,0 +1,104 @@
+name: Build
+
+on:
+  push:
+    branches: [ "**" ]
+    tags: [ "*" ]
+  pull_request:
+    branches: [ "master" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:        
+        fetch-depth: 0
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 11.0.x
+
+    - name: Install GitVersion
+      run: dotnet tool install GitVersion.Tool --global --version 5.*
+
+    - name: GitVersion
+      id: gitversion
+      run: dotnet-gitversion -output file -outputfile version_info.json
+
+    - name: Grab version
+      run: |  
+          SEMVER=$(jq -r '.SemVer' version_info.json)
+          echo "semver=$SEMVER" >> "$GITHUB_ENV"
+
+    - name: Restore dependencies
+      run: dotnet restore
+
+    - name: Build
+      run: dotnet build --no-restore -c Release
+
+    - name: Pack
+      run: dotnet pack SkyEditor.CtrToolkit/SkyEditor.CtrToolkit.csproj --no-restore -c Release -o nuget -p:Version=$semver
+
+    - name: Upload nuget packages as artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: nuget
+        path: nuget
+
+    - name: Publish CtrToolkitConsole (win-x64)
+      run: dotnet publish CtrToolkitConsole/CtrToolkitConsole.csproj --no-restore -c Release -r win-x64 -o publish/win-x64 -p:Version=$semver
+
+    - name: Upload CtrToolkitConsole (win-x64) artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: CtrToolkitConsole-win-x64
+        path: publish/win-x64
+
+    - name: Publish CtrToolkitConsole (linux-x64)
+      run: dotnet publish CtrToolkitConsole/CtrToolkitConsole.csproj --no-restore -c Release -r linux-x64 -o publish/linux-x64 -p:Version=$semver
+
+    - name: Upload CtrToolkitConsole (linux-x64) artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: CtrToolkitConsole-linux-x64
+        path: publish/linux-x64
+
+    - name: Publish CtrToolkitConsole (osx-x64)
+      run: dotnet publish CtrToolkitConsole/CtrToolkitConsole.csproj --no-restore -c Release -r osx-x64 -o publish/osx-x64 -p:Version=$semver
+
+    - name: Upload CtrToolkitConsole (osx-x64) artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: CtrToolkitConsole-osx-x64
+        path: publish/osx-x64
+
+    # Tests require real ROMs which aren't available without a custom build agent, not yet available
+    #- name: Test
+    #  run: dotnet test --no-build --verbosity normal -c Release
+        
+  publish-nuget:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write  # enable GitHub OIDC token issuance for this job
+    
+    if: startsWith(github.ref, 'refs/tags/')
+
+    steps:
+
+    - name: Download artifacts
+      uses: actions/download-artifact@v4
+      with:
+        name: nuget
+        path: nuget
+
+    - name: NuGet login (OIDC → temp API key)
+      uses: NuGet/login@v1
+      id: login
+      with:
+        user: ${{ secrets.NUGET_USER }}
+
+    - name: Upload Packages
+      run: dotnet nuget push ./nuget/*.nupkg --source https://api.nuget.org/v3/index.json --skip-duplicate --api-key ${{steps.login.outputs.NUGET_API_KEY}}
