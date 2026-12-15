@@ -4,6 +4,8 @@
     <TargetFrameworks>net11.0;netstandard2.0</TargetFrameworks>
     <Nullable>enable</Nullable>
 	<LangVersion>15</LangVersion>
+	<Description>Library for opening and editing Nintendo 3DS ROM files</Description>
+	<RepositoryUrl>https://github.com/evandixon/DotNet3dsToolkit</RepositoryUrl>
   </PropertyGroup>
 
   <ItemGroup>
